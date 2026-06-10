@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=240, height=320, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#FE5F00" />
+  <title>WhatsApp R1</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <div class="hdr">
+      <span class="dot err" id="statusDot"></span>
+      <span class="title" id="hdrTitle">WhatsApp R1</span>
+      <span class="badge" id="demoBadge" style="display:none">DEMO</span>
+    </div>
+    <div class="body" id="screen"></div>
+    <div class="ftr" id="footer"><span id="hint">●</span></div>
+  </div>
+
+  <!-- load order matters: no ES modules (max R1 webview compatibility) -->
+  <script src="js/storage.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/llm.js"></script>
+  <script src="js/voice.js"></script>
+  <script src="js/mock.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/screens.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

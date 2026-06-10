@@ -1,0 +1,16 @@
+# secrets & runtime
+bridge/.env
+bridge/data/
+**/node_modules/
+
+# logs / os / editor
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+
+# python (local QR generation only)
+__pycache__/
+*.pyc
+.venv/
