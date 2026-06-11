@@ -135,12 +135,17 @@ export class Store {
     return list.slice(-limit).map((m) => ({
       id: m.id,
       sender: m.fromMe ? 'me' : 'them',
+      // group messages: who wrote it (contact name > push name > number)
+      senderName: !m.fromMe && m.from
+        ? (this.chats.get(m.from)?.name || m.pushName || prettyJid(m.from))
+        : '',
       text: m.text || '',
       timestamp: m.t,
       type: m.type || 'text',
       voiceSeconds: m.voiceSeconds || 0,
       transcription: m.transcription || '',
-      hasAudio: !!m.media,
+      hasAudio: m.type === 'voice' && !!m.media,
+      hasImage: m.type === 'image' && !!m.media,
       status: m.status || '',
     }));
   }

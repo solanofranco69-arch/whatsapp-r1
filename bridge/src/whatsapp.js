@@ -5,7 +5,6 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   DisconnectReason,
   downloadMediaMessage,
-  downloadContentFromMessage,
   getContentType,
   jidNormalizedUser,
   isJidGroup,
@@ -15,7 +14,7 @@ import { config } from './config.js';
 import { waLogger, logger } from './logger.js';
 import { Store, prettyJid } from './store.js';
 import { transcribe } from './stt.js';
-import { toWhatsAppVoice, toMp3, durationSeconds } from './audio.js';
+import { toWhatsAppVoice, toMp3, toJpeg, durationSeconds } from './audio.js';
 
 /**
  * Manage a single WhatsApp linked-device session and surface a clean API.
@@ -132,8 +131,7 @@ export function createWhatsApp(emit) {
       const shaped = shapeMessage(m);
       if (!shaped) continue;
       const jid = chatJid(m);
-      // History messages carry the sender's push name — better than a bare number.
-      if (!m.key?.fromMe && m.pushName && !isJidGroup(jid)) store.setChatNameIfEmpty(jid, m.pushName);
+      rememberPushName(m, jid);
       if (!grouped.has(jid)) grouped.set(jid, []);
       grouped.get(jid).push(shaped);
     }
@@ -151,9 +149,7 @@ export function createWhatsApp(emit) {
         shaped.transcription = await transcribeVoice(m).catch(() => '');
       }
 
-      if (!m.key.fromMe && m.pushName && !isJidGroup(jid)) {
-        store.setChatNameIfEmpty(jid, m.pushName);
-      }
+      rememberPushName(m, jid);
       store.upsertMessages(jid, [shaped]);
       if (type === 'notify' && !m.key.fromMe) {
         store.bumpUnread(jid, 1);
@@ -176,6 +172,18 @@ export function createWhatsApp(emit) {
 
   function onContacts(contacts = []) {
     for (const ct of contacts) rememberContact(ct);
+  }
+
+  /** A message's push name is a fallback display name — for the 1:1 chat
+   * itself, or for the group participant who sent it. */
+  function rememberPushName(m, jid) {
+    if (m.key?.fromMe || !m.pushName) return;
+    if (isJidGroup(jid)) {
+      const p = m.key?.participant && (jidNormalizedUser(m.key.participant) || m.key.participant);
+      if (p) store.setChatNameIfEmpty(p, m.pushName);
+    } else {
+      store.setChatNameIfEmpty(jid, m.pushName);
+    }
   }
 
   /** Store a contact's name under every jid alias we know (pn AND lid) —
@@ -254,6 +262,7 @@ export function createWhatsApp(emit) {
     });
     const shaped = shapeMessage(sent);
     if (shaped) store.upsertMessages(jid, [shaped]);
+    cacheSentVoice(sent?.key?.id, ogg);
     return { id: sent?.key?.id, status: 'sent', timestamp: shaped?.t };
   }
 
@@ -289,7 +298,7 @@ export function createWhatsApp(emit) {
     return store.getMessages(jid, limit);
   }
 
-  // ---- voice-note audio ----
+  // ---- media (voice notes + images) ----
 
   function mediaContent(media) {
     return {
@@ -303,39 +312,61 @@ export function createWhatsApp(emit) {
     };
   }
 
-  async function downloadVoice(media) {
-    const stream = await downloadContentFromMessage(mediaContent(media), 'audio');
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    return Buffer.concat(chunks);
+  /** Download a stored message's media. Rebuilds a minimal WAMessage so that
+   * when the CDN copy has expired, Baileys can ask the phone to re-upload it
+   * (the same recovery WhatsApp Web uses for old media). */
+  async function downloadStoredMedia(jid, m) {
+    const content = mediaContent(m.media);
+    const wam = {
+      key: m.media.key?.id ? m.media.key : { remoteJid: jid, fromMe: !!m.fromMe, id: m.id },
+      message: m.type === 'image' ? { imageMessage: content } : { audioMessage: content },
+    };
+    return downloadMediaMessage(wam, 'buffer', {}, {
+      logger: waLogger,
+      reuploadRequest: sock ? sock.updateMediaMessage : undefined,
+    });
   }
 
-  /** Voice-note audio as MP3 (downloaded once, then cached on disk). */
-  async function getAudio(chatId, messageId) {
+  /** Voice notes as MP3, images as downscaled JPEG (cached on disk). */
+  async function getMedia(chatId, messageId) {
     const jid = jidNormalizedUser(chatId) || chatId;
     const m = store.getRawMessage(jid, messageId);
-    if (!m || m.type !== 'voice') {
-      const e = new Error('voice message not found'); e.statusCode = 404; throw e;
+    if (!m || (m.type !== 'voice' && m.type !== 'image')) {
+      const e = new Error('no media on this message'); e.statusCode = 404; throw e;
     }
     if (!m.media) {
-      const e = new Error('audio unavailable for this message (synced before audio support — unlink and re-link to backfill)');
+      const e = new Error('media keys missing (message synced by an old bridge version — unlink and re-link WhatsApp to backfill)');
       e.statusCode = 404; throw e;
     }
+    const isImage = m.type === 'image';
+    const ext = isImage ? '.jpg' : '.mp3';
+    const mime = isImage ? 'image/jpeg' : 'audio/mpeg';
     const cacheDir = path.join(config.dataDir, 'media');
-    const file = path.join(cacheDir, messageId.replace(/[^A-Za-z0-9_-]/g, '') + '.mp3');
-    try { return { buffer: await readFile(file), mime: 'audio/mpeg' }; } catch { /* not cached yet */ }
-    let ogg;
+    const file = path.join(cacheDir, messageId.replace(/[^A-Za-z0-9_-]/g, '') + ext);
+    try { return { buffer: await readFile(file), mime }; } catch { /* not cached yet */ }
+    let raw;
     try {
-      ogg = await downloadVoice(m.media);
+      raw = await downloadStoredMedia(jid, m);
     } catch (err) {
-      logger.warn({ err, messageId }, 'voice download failed');
-      const e = new Error('audio no longer available from WhatsApp (media expired)');
+      logger.warn({ err, messageId }, 'media download failed');
+      const e = new Error('media no longer available (expired on WhatsApp and the phone did not re-upload — is it online?)');
       e.statusCode = 410; throw e;
     }
-    const mp3 = await toMp3(ogg);
+    const out = isImage ? await toJpeg(raw) : await toMp3(raw);
     await mkdir(cacheDir, { recursive: true });
-    await writeFile(file, mp3).catch((err) => logger.warn({ err }, 'audio cache write failed'));
-    return { buffer: mp3, mime: 'audio/mpeg' };
+    await writeFile(file, out).catch((err) => logger.warn({ err }, 'media cache write failed'));
+    return { buffer: out, mime };
+  }
+
+  /** Cache a just-sent voice note so playback never depends on a download. */
+  function cacheSentVoice(id, ogg) {
+    if (!id || !ogg) return;
+    (async () => {
+      const cacheDir = path.join(config.dataDir, 'media');
+      const file = path.join(cacheDir, id.replace(/[^A-Za-z0-9_-]/g, '') + '.mp3');
+      await mkdir(cacheDir, { recursive: true });
+      await writeFile(file, await toMp3(ogg));
+    })().catch((err) => logger.warn({ err }, 'sent-voice cache failed'));
   }
 
   /** Transcribe untranscribed incoming voice notes in a chat (newest few),
@@ -350,7 +381,7 @@ export function createWhatsApp(emit) {
       sttInflight.add(m.id);
       (async () => {
         try {
-          const text = await transcribe(await downloadVoice(m.media));
+          const text = await transcribe(await downloadStoredMedia(jid, m));
           if (text) {
             store.patchTranscription(jid, m.id, text);
             emit('transcription', { chatId: jid, id: m.id, transcription: text });
@@ -393,7 +424,7 @@ export function createWhatsApp(emit) {
     }
   }
 
-  return { start, getPairing, getChats, getMessages, getAudio, getStatus, sendText, sendVoice, logout };
+  return { start, getPairing, getChats, getMessages, getMedia, getStatus, sendText, sendVoice, logout };
 }
 
 // ---- pure message shaping ----
@@ -423,10 +454,13 @@ function shapeMessage(m) {
     case 'extendedTextMessage':
       text = content.extendedTextMessage?.text || '';
       break;
-    case 'imageMessage':
+    case 'imageMessage': {
       kind = 'image';
-      text = content.imageMessage?.caption || '';
+      const im = content.imageMessage || {};
+      text = im.caption || '';
+      media = mediaDescriptor(im, m.key);
       break;
+    }
     case 'videoMessage':
       kind = 'other';
       text = content.videoMessage?.caption || '';
@@ -435,19 +469,7 @@ function shapeMessage(m) {
       kind = 'voice';
       const a = content.audioMessage || {};
       voiceSeconds = a.seconds || 0;
-      // Keep what downloadContentFromMessage needs so the audio stays
-      // playable/transcribable after the raw proto is gone.
-      if (a.mediaKey && (a.url || a.directPath)) {
-        media = {
-          url: a.url || '',
-          directPath: a.directPath || '',
-          mediaKey: b64(a.mediaKey),
-          fileEncSha256: b64(a.fileEncSha256),
-          fileSha256: b64(a.fileSha256),
-          fileLength: Number(a.fileLength || 0),
-          mimetype: a.mimetype || 'audio/ogg; codecs=opus',
-        };
-      }
+      media = mediaDescriptor(a, m.key);
       break;
     }
     default:
@@ -464,6 +486,8 @@ function shapeMessage(m) {
     type: kind,
     voiceSeconds,
     pushName: m.pushName || '',
+    // group sender (participant) — lets the UI name who wrote each message
+    ...(m.key?.participant ? { from: jidNormalizedUser(m.key.participant) || m.key.participant } : {}),
     // omit when absent so re-upserts can't clobber a stored descriptor
     ...(media ? { media } : {}),
   };
@@ -472,6 +496,27 @@ function shapeMessage(m) {
 function b64(v) {
   if (!v) return '';
   return Buffer.from(v).toString('base64');
+}
+
+/** Keep what a later download (and a phone re-upload request, for expired
+ * media) needs, so media stays fetchable after the raw proto is gone. */
+function mediaDescriptor(content, key) {
+  if (!content?.mediaKey || !(content.url || content.directPath)) return null;
+  return {
+    url: content.url || '',
+    directPath: content.directPath || '',
+    mediaKey: b64(content.mediaKey),
+    fileEncSha256: b64(content.fileEncSha256),
+    fileSha256: b64(content.fileSha256),
+    fileLength: Number(content.fileLength || 0),
+    mimetype: content.mimetype || '',
+    key: {
+      remoteJid: key?.remoteJid || '',
+      fromMe: !!key?.fromMe,
+      id: key?.id || '',
+      ...(key?.participant ? { participant: key.participant } : {}),
+    },
+  };
 }
 
 export { prettyJid, isJidGroup };

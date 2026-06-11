@@ -107,8 +107,8 @@ All endpoints except `/health` require `Authorization: Bearer <BRIDGE_TOKEN>`.
 | GET  | `/health` | — | `{ ok, status }` (no auth) |
 | GET  | `/pair` | — | `{ status, payload, qrSvg }` |
 | GET  | `/chats` | `?limit=20` | `{ chats: [{ id, name, preview, timestamp, unread, lastIsVoice }] }` |
-| GET  | `/messages/:chatId` | `?limit=30` | `{ messages: [{ id, sender, text, timestamp, type, voiceSeconds, transcription, hasAudio, status }] }` |
-| GET  | `/audio/:chatId/:messageId` | — | Voice-note audio as `audio/mpeg` (downloaded from WhatsApp, transcoded, cached) |
+| GET  | `/messages/:chatId` | `?limit=30` | `{ messages: [{ id, sender, senderName, text, timestamp, type, voiceSeconds, transcription, hasAudio, hasImage, status }] }` |
+| GET  | `/media/:chatId/:messageId` | — | Voice notes as `audio/mpeg`, images as downscaled `image/jpeg` (cached; `/audio/...` is an alias). If the CDN copy expired, the phone is asked to re-upload it (phone must be online). |
 | POST | `/send/text` | `{ chatId, text }` | `{ id, status, timestamp }` |
 | POST | `/send/voice` | multipart `audio` + `chatId` | `{ id, status, timestamp }` |
 | POST | `/logout` | — | `{ ok: true }` |

@@ -272,7 +272,7 @@
       this._audioId = m.id;
       if (el) el.classList.add('loading');
       try {
-        const blob = await this.bridge.getAudioBlob(this.chat.id, m.id);
+        const blob = await this.bridge.getMediaBlob(this.chat.id, m.id);
         if (this._audioId !== m.id) return; // user tapped something else meanwhile
         const a = new Audio(URL.createObjectURL(blob));
         this._audio = a;
@@ -290,6 +290,34 @@
           setTimeout(() => el.classList.remove('failed'), 1500);
         }
         this._audio = null; this._audioId = null;
+      }
+    },
+
+    // ---------- image viewing ----------
+    async viewImage(m, el) {
+      if (!el) return;
+      const box = el.querySelector('.imgbox');
+      if (el.dataset.loaded) {
+        if (box) box.style.display = box.style.display === 'none' ? '' : 'none';
+        return;
+      }
+      if (this.demoMode || el.classList.contains('loading')) return;
+      el.classList.add('loading');
+      try {
+        const blob = await this.bridge.getMediaBlob(this.chat.id, m.id);
+        el.classList.remove('loading');
+        el.dataset.loaded = '1';
+        if (box) {
+          box.innerHTML = '';
+          const img = document.createElement('img');
+          img.src = URL.createObjectURL(blob);
+          box.appendChild(img);
+          box.style.display = '';
+        }
+      } catch (e) {
+        el.classList.remove('loading');
+        el.classList.add('failed');
+        setTimeout(() => el.classList.remove('failed'), 1500);
       }
     },
 

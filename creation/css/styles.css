@@ -57,6 +57,13 @@ body{
 .bub.me .meta{color:rgba(0,0,0,.55);}
 .bub .voice{display:flex;align-items:center;gap:1.5vw;font-weight:600;}
 .bub .tr{display:block;margin-top:1vw;font-weight:400;font-style:italic;opacity:.9;}
+.bub .snd{display:block;font-size:3vw;font-weight:700;color:var(--accent);margin-bottom:.5vw;}
+.bub.me .snd{color:var(--accent-ink);}
+.bub .imghint{color:var(--muted);font-style:normal;font-size:3vw;}
+.bub.me .imghint{color:rgba(0,0,0,.55);}
+.bub .imgbox img{display:block;max-width:100%;border-radius:8px;margin-top:1vw;}
+.bub.loading{opacity:.6;}
+.bub.failed{outline:2px solid #c0392b;}
 .bub .vplay{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:3.4vw;}
 .bub.me .vplay{background:#000;color:var(--accent);}
 .bub.loading .vplay{opacity:.4;}

@@ -147,20 +147,22 @@
       header(app, chat.name);
       const bubbles = app.messages.map((m) => {
         const side = m.sender === 'me' ? 'me' : 'them';
+        const sender = m.senderName ? '<span class="snd">' + esc(m.senderName) + '</span>' : '';
         let inner;
         let attrs = '';
         if (m.type === 'voice') {
           inner = '<span class="voice">' + (m.hasAudio ? '<b class="vplay">▶</b>' : '') +
             '🎤 Voice · ' + (m.voiceSeconds || 0) + 's</span>' +
             (m.transcription ? '<span class="tr">' + esc(m.transcription) + '</span>' : '');
-          if (m.hasAudio) attrs = ' data-mid="' + esc(m.id) + '"';
+          if (m.hasAudio) attrs = ' data-mid="' + esc(m.id) + '" data-kind="voice"';
         } else if (m.type === 'image') {
-          inner = '📷 ' + (esc(m.text) || 'Photo');
+          inner = '📷 ' + (esc(m.text) || 'Photo') + (m.hasImage ? ' <i class="imghint">· tap to view</i><div class="imgbox" style="display:none"></div>' : '');
+          if (m.hasImage) attrs = ' data-mid="' + esc(m.id) + '" data-kind="image"';
         } else {
           inner = esc(m.text);
         }
         const meta = relTime(m.timestamp) + (m.sender === 'me' && m.status ? ' · ' + esc(m.status) : '');
-        return '<div class="bub ' + side + '"' + attrs + '>' + inner + '<span class="meta">' + meta + '</span></div>';
+        return '<div class="bub ' + side + '"' + attrs + '>' + sender + inner + '<span class="meta">' + meta + '</span></div>';
       }).join('');
 
       UI.setScreen(
@@ -176,10 +178,11 @@
       const thread = document.getElementById('thread');
       app.setScrollEl(thread);
 
-      // tap a voice bubble to play/stop it
+      // tap a voice bubble to play/stop it; tap an image bubble to load/show it
       thread.querySelectorAll('.bub[data-mid]').forEach((el) => {
         const m = app.messages.find((x) => x.id === el.dataset.mid);
-        if (m) el.onclick = () => app.playVoice(m, el);
+        if (!m) return;
+        el.onclick = () => (el.dataset.kind === 'image' ? app.viewImage(m, el) : app.playVoice(m, el));
       });
 
       const bBack = document.getElementById('bBack');

@@ -43,6 +43,17 @@ export async function toMp3(inputBuffer) {
   );
 }
 
+/** Downscale an incoming image to a JPEG that suits the 240×320 R1 screen
+ * without a heavy transfer. */
+export async function toJpeg(inputBuffer) {
+  return runFfmpeg(
+    ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+     '-vf', 'scale=min(480\\,iw):-2', '-q:v', '5',
+     '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
+    inputBuffer
+  );
+}
+
 /** Convert an incoming WhatsApp voice note into 16kHz mono WAV for STT. */
 export async function toWavForStt(inputBuffer) {
   return runFfmpeg(

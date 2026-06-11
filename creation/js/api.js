@@ -46,12 +46,12 @@
       return ct.includes('application/json') ? res.json() : res.text();
     }
 
-    async getAudioBlob(chatId, messageId) {
+    async getMediaBlob(chatId, messageId) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 30000);
       let res;
       try {
-        res = await fetch(this.baseUrl + '/audio/' + encodeURIComponent(chatId) + '/' + encodeURIComponent(messageId), {
+        res = await fetch(this.baseUrl + '/media/' + encodeURIComponent(chatId) + '/' + encodeURIComponent(messageId), {
           headers: { Authorization: 'Bearer ' + this.token },
           signal: ctrl.signal,
         });
