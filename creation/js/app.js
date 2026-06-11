@@ -258,6 +258,41 @@
       }
     },
 
+    // ---------- voice playback ----------
+    async playVoice(m, el) {
+      // tapping the playing bubble again stops it
+      if (this._audio) {
+        try { this._audio.pause(); } catch (e) { /* ignore */ }
+        const wasPlaying = this._audioId === m.id;
+        this._audio = null; this._audioId = null;
+        document.querySelectorAll('.bub.playing,.bub.loading').forEach((b) => b.classList.remove('playing', 'loading'));
+        if (wasPlaying) return;
+      }
+      if (this.demoMode) return;
+      this._audioId = m.id;
+      if (el) el.classList.add('loading');
+      try {
+        const blob = await this.bridge.getAudioBlob(this.chat.id, m.id);
+        if (this._audioId !== m.id) return; // user tapped something else meanwhile
+        const a = new Audio(URL.createObjectURL(blob));
+        this._audio = a;
+        if (el) { el.classList.remove('loading'); el.classList.add('playing'); }
+        a.onended = () => {
+          if (el) el.classList.remove('playing');
+          if (this._audio === a) { this._audio = null; this._audioId = null; }
+        };
+        a.onerror = a.onended;
+        await a.play();
+      } catch (e) {
+        if (el) {
+          el.classList.remove('loading', 'playing');
+          el.classList.add('failed');
+          setTimeout(() => el.classList.remove('failed'), 1500);
+        }
+        this._audio = null; this._audioId = null;
+      }
+    },
+
     // ---------- websocket ----------
     onWsEvent(event, data) {
       if (event === 'ws_open') { this.reachable = true; this.applyStatusDot(); }
@@ -280,6 +315,14 @@
       if (event === 'message_status' && this.screen === 'conversation') {
         const m = this.messages.find((x) => x.id === data.id);
         if (m) { m.status = data.status; this.render(); }
+      }
+      if (event === 'transcription') {
+        if (this.screen === 'conversation' && this.chat && data.chatId === this.chat.id) {
+          const m = this.messages.find((x) => x.id === data.id);
+          if (m) { m.transcription = data.transcription; this.render(); }
+        } else if (this.screen === 'inbox') {
+          this.loadChats().then(() => { if (this.screen === 'inbox') this.render(); });
+        }
       }
       if (event === 'disconnected') {
         this.waStatus = 'unlinked';

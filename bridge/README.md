@@ -107,14 +107,15 @@ All endpoints except `/health` require `Authorization: Bearer <BRIDGE_TOKEN>`.
 | GET  | `/health` | — | `{ ok, status }` (no auth) |
 | GET  | `/pair` | — | `{ status, payload, qrSvg }` |
 | GET  | `/chats` | `?limit=20` | `{ chats: [{ id, name, preview, timestamp, unread, lastIsVoice }] }` |
-| GET  | `/messages/:chatId` | `?limit=30` | `{ messages: [{ id, sender, text, timestamp, type, voiceSeconds, transcription, status }] }` |
+| GET  | `/messages/:chatId` | `?limit=30` | `{ messages: [{ id, sender, text, timestamp, type, voiceSeconds, transcription, hasAudio, status }] }` |
+| GET  | `/audio/:chatId/:messageId` | — | Voice-note audio as `audio/mpeg` (downloaded from WhatsApp, transcoded, cached) |
 | POST | `/send/text` | `{ chatId, text }` | `{ id, status, timestamp }` |
 | POST | `/send/voice` | multipart `audio` + `chatId` | `{ id, status, timestamp }` |
 | POST | `/logout` | — | `{ ok: true }` |
 
 **WebSocket:** connect to `ws://<host>:8787/?token=<BRIDGE_TOKEN>`. Events:
 `hello`, `qr`, `pair_success`, `connected`, `new_message`, `message_status`,
-`disconnected`.
+`transcription`, `disconnected`.
 
 ## Environment variables
 
@@ -143,6 +144,15 @@ Pick a provider:
   [whisper.cpp](https://github.com/ggerganov/whisper.cpp), set `WHISPERCPP_BIN`
   and `WHISPERCPP_MODEL`. (Not bundled in the Docker image to keep it small;
   mount the binary/model or extend the Dockerfile.)
+
+New incoming voice notes are transcribed on arrival. Older untranscribed ones
+are transcribed lazily when their conversation is opened (a few at a time);
+results are pushed to connected clients as `transcription` WS events.
+
+> **Note on messages synced before audio support:** voice notes stored by an
+> older bridge version lack the media keys needed for download/playback. To
+> backfill them, unlink (`POST /logout` or phone → Linked Devices) and re-scan
+> the QR — the fresh history sync stores everything needed.
 
 ## Logout / unlink
 

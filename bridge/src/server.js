@@ -56,6 +56,14 @@ app.get('/messages/:chatId', (req, res) => {
   res.json({ messages: wa.getMessages(req.params.chatId, limit) });
 });
 
+// Voice-note audio (transcoded to MP3 for the R1 webview).
+app.get('/audio/:chatId/:messageId', asyncRoute(async (req, res) => {
+  const { buffer, mime } = await wa.getAudio(req.params.chatId, req.params.messageId);
+  res.set('Content-Type', mime);
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.send(buffer);
+}));
+
 app.post('/send/text', asyncRoute(async (req, res) => {
   const { chatId, text } = req.body || {};
   if (!chatId || !text || !String(text).trim()) {

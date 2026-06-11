@@ -1,9 +1,11 @@
-import { rm } from 'node:fs/promises';
+import { rm, mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   DisconnectReason,
   downloadMediaMessage,
+  downloadContentFromMessage,
   getContentType,
   jidNormalizedUser,
   isJidGroup,
@@ -13,7 +15,7 @@ import { config } from './config.js';
 import { waLogger, logger } from './logger.js';
 import { Store, prettyJid } from './store.js';
 import { transcribe } from './stt.js';
-import { toWhatsAppVoice, durationSeconds } from './audio.js';
+import { toWhatsAppVoice, toMp3, durationSeconds } from './audio.js';
 
 /**
  * Manage a single WhatsApp linked-device session and surface a clean API.
@@ -56,6 +58,9 @@ export function createWhatsApp(emit) {
       sock.ev.on('contacts.upsert', onContacts);
       sock.ev.on('contacts.update', onContacts);
       sock.ev.on('chats.upsert', onChats);
+      sock.ev.on('chats.update', onChats);
+      sock.ev.on('groups.upsert', onGroups);
+      sock.ev.on('groups.update', onGroups);
     })();
     try {
       await startingPromise;
@@ -95,6 +100,7 @@ export function createWhatsApp(emit) {
       logger.info('whatsapp connected');
       if (wasUnlinked) emit('pair_success', {});
       emit('connected', {});
+      hydrateNames().catch((err) => logger.warn({ err }, 'name hydration failed'));
     }
 
     if (connection === 'close') {
@@ -120,20 +126,19 @@ export function createWhatsApp(emit) {
       const name = c.name || c.subject;
       if (name) store.setChatName(jidNormalizedUser(c.id) || c.id, name);
     }
-    for (const ct of contacts) {
-      const name = ct.name || ct.notify || ct.verifiedName;
-      if (name && ct.id) store.setChatName(jidNormalizedUser(ct.id), name);
-    }
+    for (const ct of contacts) rememberContact(ct);
     const grouped = new Map();
     for (const m of messages) {
       const shaped = shapeMessage(m);
       if (!shaped) continue;
       const jid = chatJid(m);
+      // History messages carry the sender's push name — better than a bare number.
+      if (!m.key?.fromMe && m.pushName && !isJidGroup(jid)) store.setChatNameIfEmpty(jid, m.pushName);
       if (!grouped.has(jid)) grouped.set(jid, []);
       grouped.get(jid).push(shaped);
     }
     for (const [jid, list] of grouped) store.upsertMessages(jid, list);
-    logger.info({ chats: chats.length, messages: messages.length }, 'history sync applied');
+    logger.info({ chats: chats.length, contacts: contacts.length, messages: messages.length }, 'history sync applied');
   }
 
   async function onMessagesUpsert({ messages, type }) {
@@ -170,9 +175,18 @@ export function createWhatsApp(emit) {
   }
 
   function onContacts(contacts = []) {
-    for (const ct of contacts) {
-      const name = ct.name || ct.notify || ct.verifiedName;
-      if (name && ct.id) store.setChatName(jidNormalizedUser(ct.id), name);
+    for (const ct of contacts) rememberContact(ct);
+  }
+
+  /** Store a contact's name under every jid alias we know (pn AND lid) —
+   * WhatsApp now keys some chats by @lid while contacts sync by phone jid. */
+  function rememberContact(ct) {
+    const name = ct?.name || ct?.notify || ct?.verifiedName;
+    if (!name) return;
+    for (const j of [ct.id, ct.lid, ct.jid]) {
+      if (j && typeof j === 'string' && j.includes('@')) {
+        store.setChatName(jidNormalizedUser(j) || j, name);
+      }
     }
   }
 
@@ -180,6 +194,37 @@ export function createWhatsApp(emit) {
     for (const c of chats) {
       const name = c.name || c.subject;
       if (name && c.id) store.setChatName(jidNormalizedUser(c.id) || c.id, name);
+    }
+  }
+
+  function onGroups(groups = []) {
+    for (const g of groups) {
+      if (g?.id && g.subject) store.setChatName(g.id, g.subject);
+    }
+  }
+
+  /** Group subjects never arrive reliably via history sync, and the initial
+   * app-state sync (which carries address-book contact names) can time out —
+   * so after every connect, fetch groups directly and force a contacts resync. */
+  let lastHydrate = 0;
+  async function hydrateNames() {
+    if (Date.now() - lastHydrate < 60_000) return;
+    lastHydrate = Date.now();
+    try {
+      const groups = await sock.groupFetchAllParticipating();
+      let n = 0;
+      for (const [jid, g] of Object.entries(groups || {})) {
+        if (g?.subject) { store.setChatName(jid, g.subject); n++; }
+      }
+      logger.info({ groups: n }, 'group subjects hydrated');
+    } catch (err) {
+      logger.warn({ err }, 'group subject fetch failed');
+    }
+    try {
+      await sock.resyncAppState(['critical_unblock_low', 'regular_low', 'regular_high'], false);
+      logger.info('app state resynced (contact names)');
+    } catch (err) {
+      logger.warn({ err }, 'app state resync failed');
     }
   }
 
@@ -238,8 +283,85 @@ export function createWhatsApp(emit) {
     return store.getChats(limit);
   }
   function getMessages(chatId, limit) {
-    store.markRead(jidNormalizedUser(chatId));
-    return store.getMessages(jidNormalizedUser(chatId), limit);
+    const jid = jidNormalizedUser(chatId) || chatId;
+    store.markRead(jid);
+    transcribeMissing(jid); // fire-and-forget; results arrive via WS
+    return store.getMessages(jid, limit);
+  }
+
+  // ---- voice-note audio ----
+
+  function mediaContent(media) {
+    return {
+      url: media.url || undefined,
+      directPath: media.directPath || undefined,
+      mediaKey: Buffer.from(media.mediaKey, 'base64'),
+      fileEncSha256: media.fileEncSha256 ? Buffer.from(media.fileEncSha256, 'base64') : undefined,
+      fileSha256: media.fileSha256 ? Buffer.from(media.fileSha256, 'base64') : undefined,
+      fileLength: media.fileLength || undefined,
+      mimetype: media.mimetype,
+    };
+  }
+
+  async function downloadVoice(media) {
+    const stream = await downloadContentFromMessage(mediaContent(media), 'audio');
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  }
+
+  /** Voice-note audio as MP3 (downloaded once, then cached on disk). */
+  async function getAudio(chatId, messageId) {
+    const jid = jidNormalizedUser(chatId) || chatId;
+    const m = store.getRawMessage(jid, messageId);
+    if (!m || m.type !== 'voice') {
+      const e = new Error('voice message not found'); e.statusCode = 404; throw e;
+    }
+    if (!m.media) {
+      const e = new Error('audio unavailable for this message (synced before audio support — unlink and re-link to backfill)');
+      e.statusCode = 404; throw e;
+    }
+    const cacheDir = path.join(config.dataDir, 'media');
+    const file = path.join(cacheDir, messageId.replace(/[^A-Za-z0-9_-]/g, '') + '.mp3');
+    try { return { buffer: await readFile(file), mime: 'audio/mpeg' }; } catch { /* not cached yet */ }
+    let ogg;
+    try {
+      ogg = await downloadVoice(m.media);
+    } catch (err) {
+      logger.warn({ err, messageId }, 'voice download failed');
+      const e = new Error('audio no longer available from WhatsApp (media expired)');
+      e.statusCode = 410; throw e;
+    }
+    const mp3 = await toMp3(ogg);
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(file, mp3).catch((err) => logger.warn({ err }, 'audio cache write failed'));
+    return { buffer: mp3, mime: 'audio/mpeg' };
+  }
+
+  /** Transcribe untranscribed incoming voice notes in a chat (newest few),
+   * pushing results over the WS so open conversations update live. */
+  const sttInflight = new Set();
+  function transcribeMissing(jid) {
+    if (config.stt.provider === 'none') return;
+    const targets = store.getRawMessages(jid, 30)
+      .filter((m) => m.type === 'voice' && !m.fromMe && !m.transcription && m.media && !sttInflight.has(m.id))
+      .slice(-3);
+    for (const m of targets) {
+      sttInflight.add(m.id);
+      (async () => {
+        try {
+          const text = await transcribe(await downloadVoice(m.media));
+          if (text) {
+            store.patchTranscription(jid, m.id, text);
+            emit('transcription', { chatId: jid, id: m.id, transcription: text });
+          }
+        } catch (err) {
+          logger.warn({ err, id: m.id }, 'lazy transcription failed');
+        } finally {
+          sttInflight.delete(m.id);
+        }
+      })();
+    }
   }
   function getStatus() {
     return status;
@@ -271,7 +393,7 @@ export function createWhatsApp(emit) {
     }
   }
 
-  return { start, getPairing, getChats, getMessages, getStatus, sendText, sendVoice, logout };
+  return { start, getPairing, getChats, getMessages, getAudio, getStatus, sendText, sendVoice, logout };
 }
 
 // ---- pure message shaping ----
@@ -292,6 +414,7 @@ function shapeMessage(m) {
   let text = '';
   let kind = 'text';
   let voiceSeconds = 0;
+  let media = null;
 
   switch (type) {
     case 'conversation':
@@ -308,10 +431,25 @@ function shapeMessage(m) {
       kind = 'other';
       text = content.videoMessage?.caption || '';
       break;
-    case 'audioMessage':
+    case 'audioMessage': {
       kind = 'voice';
-      voiceSeconds = content.audioMessage?.seconds || 0;
+      const a = content.audioMessage || {};
+      voiceSeconds = a.seconds || 0;
+      // Keep what downloadContentFromMessage needs so the audio stays
+      // playable/transcribable after the raw proto is gone.
+      if (a.mediaKey && (a.url || a.directPath)) {
+        media = {
+          url: a.url || '',
+          directPath: a.directPath || '',
+          mediaKey: b64(a.mediaKey),
+          fileEncSha256: b64(a.fileEncSha256),
+          fileSha256: b64(a.fileSha256),
+          fileLength: Number(a.fileLength || 0),
+          mimetype: a.mimetype || 'audio/ogg; codecs=opus',
+        };
+      }
       break;
+    }
     default:
       kind = type ? 'other' : 'text';
   }
@@ -326,7 +464,14 @@ function shapeMessage(m) {
     type: kind,
     voiceSeconds,
     pushName: m.pushName || '',
+    // omit when absent so re-upserts can't clobber a stored descriptor
+    ...(media ? { media } : {}),
   };
+}
+
+function b64(v) {
+  if (!v) return '';
+  return Buffer.from(v).toString('base64');
 }
 
 export { prettyJid, isJidGroup };

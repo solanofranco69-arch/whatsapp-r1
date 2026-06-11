@@ -95,6 +95,22 @@ export class Store {
     if (m) { m.status = status; this._scheduleSave(); }
   }
 
+  patchTranscription(jid, id, transcription) {
+    const list = this.messages.get(jid);
+    if (!list) return;
+    const m = list.find((x) => x.id === id);
+    if (m) { m.transcription = transcription; this._scheduleSave(); }
+  }
+
+  /** Internal message objects (incl. media descriptors) — for download/STT. */
+  getRawMessages(jid, limit = 30) {
+    return (this.messages.get(jid) || []).slice(-limit);
+  }
+
+  getRawMessage(jid, id) {
+    return (this.messages.get(jid) || []).find((m) => m.id === id) || null;
+  }
+
   getChats(limit = 20) {
     return [...this.chats.values()]
       .filter((c) => (this.messages.get(c.id) || []).length > 0)
@@ -124,6 +140,7 @@ export class Store {
       type: m.type || 'text',
       voiceSeconds: m.voiceSeconds || 0,
       transcription: m.transcription || '',
+      hasAudio: !!m.media,
       status: m.status || '',
     }));
   }

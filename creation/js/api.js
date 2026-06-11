@@ -46,6 +46,32 @@
       return ct.includes('application/json') ? res.json() : res.text();
     }
 
+    async getAudioBlob(chatId, messageId) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
+      let res;
+      try {
+        res = await fetch(this.baseUrl + '/audio/' + encodeURIComponent(chatId) + '/' + encodeURIComponent(messageId), {
+          headers: { Authorization: 'Bearer ' + this.token },
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        const err = new Error('Bridge unreachable');
+        err.network = true;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) {
+        let msg = 'HTTP ' + res.status;
+        try { const j = await res.json(); if (j.error) msg = j.error; } catch (e) { /* ignore */ }
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return res.blob();
+    }
+
     health() { return this._fetch('/health', { timeout: 6000 }); }
     getPair() { return this._fetch('/pair'); }
     getChats(limit = 20) { return this._fetch('/chats?limit=' + limit); }

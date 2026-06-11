@@ -57,6 +57,11 @@ body{
 .bub.me .meta{color:rgba(0,0,0,.55);}
 .bub .voice{display:flex;align-items:center;gap:1.5vw;font-weight:600;}
 .bub .tr{display:block;margin-top:1vw;font-weight:400;font-style:italic;opacity:.9;}
+.bub .vplay{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:3.4vw;}
+.bub.me .vplay{background:#000;color:var(--accent);}
+.bub.loading .vplay{opacity:.4;}
+.bub.playing .vplay{background:#fff;color:#000;}
+.bub.failed .vplay{background:#c0392b;color:#fff;}
 
 /* ---- settings / pairing ---- */
 .field{margin-bottom:3vw;}

@@ -32,6 +32,17 @@ export async function toWhatsAppVoice(inputBuffer) {
   );
 }
 
+/** Convert an incoming WhatsApp voice note (ogg/opus) to MP3 for playback in
+ * the R1 webview, which may lack an ogg demuxer. */
+export async function toMp3(inputBuffer) {
+  return runFfmpeg(
+    ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+     '-c:a', 'libmp3lame', '-b:a', '64k', '-ac', '1',
+     '-f', 'mp3', 'pipe:1'],
+    inputBuffer
+  );
+}
+
 /** Convert an incoming WhatsApp voice note into 16kHz mono WAV for STT. */
 export async function toWavForStt(inputBuffer) {
   return runFfmpeg(
