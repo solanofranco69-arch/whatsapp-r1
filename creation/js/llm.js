@@ -57,6 +57,8 @@
     const prompt =
       `You are drafting MY next WhatsApp reply in this conversation. ` +
       `Write only the message text I should send — no quotes, no preamble, no options. ` +
+      `Write the reply in the same language the conversation is in (Spanish if the ` +
+      `conversation is in Spanish, English if in English). ` +
       `Keep it short and natural, matching how I text.${style}\n\n` +
       `Conversation so far:\n${thread}\n\nMy reply:`;
     return ask(prompt);
@@ -72,8 +74,10 @@
       `Here is a draft WhatsApp message:\n"${currentDraft}"\n\n` +
       `I just said: "${spokenInstruction}"\n\n` +
       `If that was an instruction to change the draft, apply it. If it was a full ` +
-      `replacement message, use it as the new message. Reply with ONLY the final ` +
-      `message text — no quotes, no explanation.`;
+      `replacement message, use it as the new message. Keep the message in the same ` +
+      `language as the current draft (Spanish stays Spanish, English stays English) ` +
+      `unless my speech was itself a replacement message in another language. ` +
+      `Reply with ONLY the final message text — no quotes, no explanation.`;
     return ask(prompt);
   }
 
