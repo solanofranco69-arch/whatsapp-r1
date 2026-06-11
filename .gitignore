@@ -3,6 +3,10 @@ bridge/.env
 bridge/data/
 **/node_modules/
 
+# machine-specific CA bundle (keep the dir, not the cert)
+bridge/certs/*.crt
+bridge/certs/*.pem
+
 # logs / os / editor
 *.log
 npm-debug.log*

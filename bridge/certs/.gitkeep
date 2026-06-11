@@ -1,0 +1,2 @@
+# Optional host CA bundle (host-ca.crt) is dropped here for TLS-intercepting
+# networks/antivirus. The .crt itself is gitignored; this keeps the dir present.

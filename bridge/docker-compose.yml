@@ -12,3 +12,16 @@ services:
       - DATA_DIR=/app/data
     volumes:
       - ./data:/app/data
+
+  # Optional HTTPS quick tunnel (the R1 webview needs an https:// bridge URL).
+  # Start with:  docker compose --profile tunnel up -d
+  # The public URL changes on every restart — read it with:
+  #   docker compose logs tunnel | grep trycloudflare
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: wa-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://bridge:8787
+    depends_on:
+      - bridge

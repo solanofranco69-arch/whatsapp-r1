@@ -60,6 +60,29 @@ The bridge listens on `http://<host>:8787`. Check it:
 curl http://localhost:8787/health        # {"ok":true,"status":"waiting"}
 ```
 
+### HTTPS via Cloudflare quick tunnel (optional)
+
+Since the creation is served over HTTPS, the easiest way to get an `https://`
+bridge URL is the bundled tunnel service:
+
+```bash
+docker compose --profile tunnel up -d
+docker compose logs tunnel | grep trycloudflare   # → your public https:// URL
+```
+
+Enter that URL (plus your token) on the R1 Setup screen. **The quick-tunnel URL
+changes every time the tunnel restarts** — re-check the logs and update the R1
+settings after a restart. For a stable URL use a named Cloudflare Tunnel,
+Tailscale, or a VPS with TLS.
+
+### Corporate TLS interception / custom CA
+
+If your network or antivirus intercepts TLS, `npm install` inside the Docker
+build fails with `UNABLE_TO_VERIFY_LEAF_SIGNATURE` / self-signed-certificate
+errors. Export your host's trusted root certificates as PEM `.crt` file(s) into
+`bridge/certs/` (they are gitignored) and rebuild — they get merged into the
+image's system CA store. With no certs present this is a no-op.
+
 ## Pairing walkthrough
 
 1. Start the bridge. On first run it has no session, so it generates a pairing QR.
